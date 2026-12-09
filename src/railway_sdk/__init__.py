@@ -414,7 +414,7 @@ def redis(name: str, **config: Any) -> Service:
     return database(
         name,
         "redis",
-        image="railwayapp/redis:8.2",
+        image="redis:8.2",
         output="REDIS_URL",
         defaultMountPath="/bitnami",
         **config,
@@ -461,14 +461,13 @@ def database(name: str, engine: str, **options: Any) -> Service:
 
 
 def volume(name: str, config: Mapping[str, Any] | None = None, **extra: Any) -> Service:
-    return Service(
-        {
-            "address": f"volume.{name}",
-            "type": "volume",
-            "name": name,
-            "config": {**(config or {}), **extra},
-        }
-    )
+    merged = {**(config or {}), **extra}
+    # Backup schedules belong to the mount, not the volume config.
+    backup_schedules = merged.pop("backupSchedules", None)
+    node: dict[str, Any] = {"address": f"volume.{name}", "type": "volume", "name": name, "config": merged}
+    if backup_schedules is not None:
+        node["backupSchedules"] = backup_schedules
+    return Service(node)
 
 
 def bucket(name: str, config: Mapping[str, Any] | None = None, **extra: Any) -> Service:
@@ -645,7 +644,19 @@ def _normalize_networking(config: Mapping[str, Any]) -> dict[str, Any] | None:
         tcp_proxies = {str(port): {} for port in config["tcp"]}
     elif config.get("tcpProxies"):
         tcp_proxies = {str(port): {} for port in config["tcpProxies"]}
-    return _prune({**(config.get("networking") or {}), "customDomains": custom_domains, "tcpProxies": tcp_proxies})
+    # Declared entries are kept, None ones included; shorthand entries go on top.
+    declared = config.get("networking") or {}
+    return _prune(
+        {
+            **declared,
+            "customDomains": {**(declared.get("customDomains") or {}), **custom_domains}
+            if custom_domains
+            else declared.get("customDomains"),
+            "tcpProxies": {**(declared.get("tcpProxies") or {}), **tcp_proxies}
+            if tcp_proxies
+            else declared.get("tcpProxies"),
+        }
+    )
 
 
 _TRACING_SWITCHES = ("enabled", "autoInstrumentation")
@@ -737,6 +748,7 @@ def _normalize_volume_mounts(volume_mounts: Mapping[str, Any] | None) -> dict[st
                 {
                     "volume": node["address"],
                     "mountPath": key,
+                    "backupSchedules": node.get("backupSchedules"),
                     "volumeConfig": node.get("config"),
                 }
             )

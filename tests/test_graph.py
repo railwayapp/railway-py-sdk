@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from railway_sdk import (
@@ -14,6 +16,7 @@ from railway_sdk import (
     postgres,
     preserve,
     project,
+    redis,
     ref,
     service,
     volume,
@@ -102,6 +105,38 @@ def test_group_flatten_and_volume_mount():
     assert graph["resources"][1]["groupId"] == "app"
     assert graph["resources"][1]["volumeAttachments"]["data"]["volume"] == "volume.data"
 
+
+
+def test_volume_mount_carries_backup_schedules():
+    data = volume("data", {"sizeMB": 5000}, backupSchedules=["DAILY", "WEEKLY"])
+    attachment = service("web", volumeMounts={"/data": data}).to_graph()["volumeAttachments"]["data"]
+    assert attachment == {
+        "volume": "volume.data",
+        "mountPath": "/data",
+        "backupSchedules": ["DAILY", "WEEKLY"],
+        "volumeConfig": {"sizeMB": 5000},
+    }
+    plain = service("web", volumeMounts={"/data": volume("data")}).to_graph()["volumeAttachments"]["data"]
+    assert "backupSchedules" not in plain
+
+
+def test_redis_defaults_to_template_image():
+    node = redis("cache").to_graph()
+    assert node["image"] == "redis:8.2"
+    assert node["defaultMountPath"] == "/bitnami"
+
+
+def test_declared_networking_entries_are_kept():
+    declared = {"customDomains": {"old.example.com": None}, "tcpProxies": {"5432": None}}
+    node = service("web", networking=declared).to_graph()
+    assert node["networking"] == declared
+    assert json.loads(json.dumps(node))["networking"] == declared
+    merged = service("web", domains=["a.example.com"], networking={"customDomains": {"old.example.com": None}})
+    assert merged.to_graph()["networking"] == {
+        "customDomains": {"old.example.com": None, "a.example.com": {"port": 8080}},
+    }
+    assert "networking" not in service("web").to_graph()
+    assert "networking" not in json.loads(json.dumps(service("web").to_graph()))
 
 def test_context_helpers():
     ctx = create_railway_context(environment="prod")
