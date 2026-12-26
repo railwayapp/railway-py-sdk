@@ -604,9 +604,16 @@ def _normalize_deploy(config: Mapping[str, Any]) -> dict[str, Any] | None:
     return _prune(payload)
 
 
+def _replica_count(value: Any) -> Any:
+    # bool subclasses int in Python but serializes as a JSON boolean.
+    if isinstance(value, bool):
+        raise ValueError("A replica count must be an integer, not a boolean.")
+    return value
+
+
 def _normalize_replicas(replicas: Any, regions: Any) -> dict[str, Any] | None:
     if isinstance(replicas, int):
-        return {"numReplicas": replicas}
+        return {"numReplicas": _replica_count(replicas)}
     if isinstance(replicas, Mapping):
         return {"multiRegionConfig": _normalize_regions(replicas)}
     if isinstance(regions, Mapping):
@@ -618,11 +625,11 @@ def _normalize_regions(regions: Mapping[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for region, value in regions.items():
         if isinstance(value, int):
-            out[region] = {"numReplicas": value}
+            out[region] = {"numReplicas": _replica_count(value)}
         else:
             out[region] = _prune(
                 {
-                    "numReplicas": value.get("count", value.get("replicas")),
+                    "numReplicas": _replica_count(value.get("count", value.get("replicas"))),
                     "stackerAssignment": value.get("stacker"),
                 }
             ) or {}

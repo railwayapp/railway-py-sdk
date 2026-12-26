@@ -346,3 +346,22 @@ def test_auto_updates_only_for_docker_hub_and_ghcr():
         github("org/app", autoUpdates=window)
     with pytest.raises(ValueError, match="only supported for Docker image sources"):
         github("org/app", auto_updates=window)
+
+
+@pytest.mark.parametrize("config", [
+    {"replicas": True},
+    {"replicas": {"us-west2": False}},
+    {"regions": {"us-west2": {"count": True}}},
+    {"regions": {"us-west2": {"replicas": False}}},
+])
+def test_boolean_replica_counts_are_rejected(config):
+    with pytest.raises(ValueError, match="replica count"):
+        service("api", **config).to_graph()
+
+
+def test_regional_replica_counts_preserve_integers():
+    node = service("api", replicas={"us-west2": 0, "us-east4": {"count": 2}}).to_graph()
+    assert node["deploy"]["multiRegionConfig"] == {
+        "us-west2": {"numReplicas": 0},
+        "us-east4": {"numReplicas": 2},
+    }
